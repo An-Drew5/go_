@@ -1,0 +1,19 @@
+# Go build and test output
+*.exe
+*.test
+*.out
+coverage.out
+coverage.txt
+coverage.html
+
+# Environment files
+.env
+.env.*
+
+# IDE folders
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
