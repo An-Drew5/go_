@@ -9,7 +9,7 @@
 - [x] Section 0: Project setup
 - [x] Section 1: Types and validation
 - [x] Section 2: OSV client
-- [ ] Section 3: Failure handling
+- [x] Section 3: Failure handling
 - [ ] Section 4: Cache
 - [ ] Section 5: HTTP service
 - [ ] Section 6: Quality and CI
@@ -101,6 +101,10 @@ Validation failures are ordinary Go values of type `*ValidationError`. They also
 ### Struct tags and trimming
 
 JSON struct tags describe the response field names, while `strings.TrimSpace` removes surrounding whitespace before validation. See `internal/vuln/types.go` and `internal/vuln/validate.go`.
+
+### Context and retries
+
+OSV calls pass `context.Context` first so cancellation propagates to HTTP requests. `RetryingSource` retries network timeouts, HTTP 429, and 5xx responses with bounded backoff and an injectable sleep function. See `internal/vuln/retry.go`.
 
 ## Known limitations
 

@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -120,12 +124,28 @@ func (source *OSVSource) Query(ctx context.Context, request Request) (Result, er
 
 		response, err := source.httpClient.Do(httpRequest)
 		if err != nil {
-			return Result{}, err
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			var networkErr net.Error
+			if errors.As(err, &networkErr) && networkErr.Timeout() {
+				return Result{}, &TimeoutError{Err: err}
+			}
+			return Result{}, &NetworkError{Err: err}
 		}
 
 		if response.StatusCode != http.StatusOK {
+			statusCode := response.StatusCode
 			response.Body.Close()
-			return Result{}, fmt.Errorf("OSV returned unexpected HTTP status %d", response.StatusCode)
+			switch {
+			case statusCode == http.StatusTooManyRequests:
+				retryAfter := parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+				return Result{}, &RateLimitError{RetryAfterSeconds: retryAfter}
+			case statusCode >= 500 && statusCode <= 599:
+				return Result{}, &ServerError{StatusCode: statusCode}
+			default:
+				return Result{}, fmt.Errorf("%w: status %d", ErrUnexpectedResponse, statusCode)
+			}
 		}
 
 		// LimitReader prevents an unexpectedly large upstream body from exhausting memory.
@@ -155,6 +175,23 @@ func (source *OSVSource) Query(ctx context.Context, request Request) (Result, er
 	}
 
 	return Result{}, fmt.Errorf("%w: pagination exceeded %d pages", ErrUnexpectedResponse, maxOSVPages)
+}
+
+func parseRetryAfter(value string, now time.Time) int {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
+		return seconds
+	}
+	if retryTime, err := http.ParseTime(value); err == nil {
+		seconds := int(retryTime.Sub(now).Seconds())
+		if seconds > 0 {
+			return seconds
+		}
+	}
+	return 0
 }
 
 func mapOSVVulnerabilities(vulnerabilities []osvVulnerability) []Vulnerability {
