@@ -1,0 +1,154 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/An-Drew5/go_/internal/vuln"
+)
+
+type fakeSource struct {
+	result vuln.Result
+	err    error
+}
+
+func (source *fakeSource) Query(context.Context, vuln.Request) (vuln.Result, error) {
+	return source.result, source.err
+}
+
+func TestLookupStatusMapping(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		query      string
+		source     vuln.Source
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "success", query: "?ecosystem=npm&name=lodash&version=4.17.20", source: &fakeSource{result: vuln.Result{Vulnerabilities: []vuln.Vulnerability{}}}, wantStatus: 200},
+		{name: "missing input", query: "", source: &fakeSource{}, wantStatus: 400, wantCode: "INVALID_INPUT"},
+		{name: "unsupported ecosystem", query: "?ecosystem=RubyGems&name=rails&version=1", source: &fakeSource{}, wantStatus: 400, wantCode: "INVALID_INPUT"},
+		{name: "timeout", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: &vuln.TimeoutError{}}, wantStatus: 504, wantCode: "UPSTREAM_TIMEOUT"},
+		{name: "cancelled", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: context.Canceled}, wantStatus: 504, wantCode: "UPSTREAM_TIMEOUT"},
+		{name: "rate limited", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: &vuln.RateLimitError{RetryAfterSeconds: 12}}, wantStatus: 502, wantCode: "UPSTREAM_ERROR"},
+		{name: "server error", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: &vuln.ServerError{StatusCode: 503}}, wantStatus: 502, wantCode: "UPSTREAM_ERROR"},
+		{name: "network error", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: &vuln.NetworkError{}}, wantStatus: 502, wantCode: "UPSTREAM_ERROR"},
+		{name: "unexpected response", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: vuln.ErrUnexpectedResponse}, wantStatus: 502, wantCode: "UPSTREAM_ERROR"},
+		{name: "internal error", query: "?ecosystem=npm&name=lodash&version=1", source: &fakeSource{err: errors.New("private detail")}, wantStatus: 500, wantCode: "INTERNAL_ERROR"},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			handler := NewHandler(tt.source, slog.New(slog.NewTextHandler(testWriter{}, nil)))
+			request := httptest.NewRequest(http.MethodGet, "/v1/vulns"+tt.query, nil)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, tt.wantStatus, recorder.Body.String())
+			}
+			if tt.wantStatus == 200 {
+				var response vuln.Response
+				if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+					t.Fatalf("decode success response: %v", err)
+				}
+				if response.VulnerabilityCount != 0 {
+					t.Fatalf("vulnerability_count = %d, want 0", response.VulnerabilityCount)
+				}
+				return
+			}
+
+			var response struct {
+				Error struct {
+					Code              string `json:"code"`
+					Message           string `json:"message"`
+					RetryAfterSeconds *int   `json:"retry_after_seconds"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatalf("decode error response: %v", err)
+			}
+			if response.Error.Code != tt.wantCode {
+				t.Fatalf("error code = %q, want %q", response.Error.Code, tt.wantCode)
+			}
+			if tt.name == "rate limited" && (response.Error.RetryAfterSeconds == nil || *response.Error.RetryAfterSeconds != 12) {
+				t.Fatalf("retry_after_seconds missing or incorrect: %v", response.Error.RetryAfterSeconds)
+			}
+		})
+	}
+}
+
+type testWriter struct{}
+
+func (testWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+func TestMethodNotAllowedAndHealthReady(t *testing.T) {
+	t.Parallel()
+
+	handler := NewHandler(&fakeSource{}, slog.New(slog.NewTextHandler(testWriter{}, nil)))
+
+	for _, path := range []string{"/v1/vulns", "/healthz", "/readyz"} {
+		request := httptest.NewRequest(http.MethodPost, path, nil)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("POST %s status = %d, want 405", path, recorder.Code)
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("health status = %d, want 200", recorder.Code)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("ready status = %d, want 200", recorder.Code)
+	}
+
+	handler.BeginShutdown()
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready after shutdown status = %d, want 503", recorder.Code)
+	}
+}
+
+func TestConfigDefaultsAndValidation(t *testing.T) {
+	t.Setenv("PORT", "")
+	t.Setenv("OSV_BASE_URL", "")
+	t.Setenv("UPSTREAM_TIMEOUT", "")
+	t.Setenv("CACHE_TTL", "")
+	t.Setenv("CACHE_MAX_ENTRIES", "")
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("SHUTDOWN_TIMEOUT", "")
+
+	config, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if config.Port != 8080 || config.OSVBaseURL != "https://api.osv.dev" {
+		t.Fatalf("unexpected defaults: %#v", config)
+	}
+	if config.UpstreamTimeout != 10*time.Second {
+		t.Fatalf("upstream timeout = %v", config.UpstreamTimeout)
+	}
+
+	t.Setenv("PORT", "not-a-port")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("LoadConfig() error = nil, want invalid PORT error")
+	}
+}

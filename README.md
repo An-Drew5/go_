@@ -11,7 +11,7 @@
 - [x] Section 2: OSV client
 - [x] Section 3: Failure handling
 - [x] Section 4: Cache
-- [ ] Section 5: HTTP service
+- [x] Section 5: HTTP service
 - [ ] Section 6: Quality and CI
 - [ ] Section 7: Hardening and release (after confirmation)
 
@@ -39,7 +39,7 @@ Linux and macOS users can use the same commands.
 
 ## API
 
-The HTTP API will be implemented in Section 5.
+The HTTP API uses structured JSON responses.
 
 - `GET /v1/vulns?ecosystem=<e>&name=<n>&version=<v>`
 - `GET /healthz`
@@ -47,42 +47,59 @@ The HTTP API will be implemented in Section 5.
 
 Allowed ecosystems: `Go`, `npm`, `PyPI`, `crates.io`, and `Maven`.
 
-Status mapping will be finalized in Section 5.
+Example success:
+
+```json
+{"query":{"ecosystem":"npm","name":"lodash","version":"4.17.20"},"vulnerability_count":1,"vulnerabilities":[{"id":"OSV-1","aliases":["CVE-2026-0001"],"summary":"Example","severity":"CVSS_V3","fixed_in":["4.17.21"]}],"source":"osv.dev","cached":false,"queried_at":"2026-12-09T10:00:00Z"}
+```
+
+Example error:
+
+```json
+{"error":{"code":"INVALID_INPUT","message":"ecosystem, name, and version must be valid"}}
+```
+
+| Status | Meaning |
+|---:|---|
+| 200 | Lookup succeeded, including an empty vulnerability list |
+| 400 | Missing or invalid input |
+| 405 | Unsupported HTTP method |
+| 502 | Upstream rate limit, 5xx, unreachable service, or unexpected response |
+| 504 | Upstream timeout or cancellation |
+| 500 | Unexpected server error |
 
 ## Architecture
 
-The initial project layout is ready. Package responsibilities will be documented as sections are completed.
+Package responsibilities:
 
 ```text
 HTTP client
     |
     v
-internal/server -> internal/vuln -> OSV.dev
-                    |
-                    v
-                internal/cache
+internal/server -> internal/cache -> internal/vuln/retry -> internal/vuln/OSV -> OSV.dev
 ```
 
 Section 2 has added the `internal/vuln.Source` interface and an OSV implementation. OSV responses are mapped to the service's own vulnerability shape, empty `vulns` lists stay successful, and paginated responses are followed until no `next_page_token` remains.
 
 ## Configuration
 
-Configuration will come from environment variables in Section 5:
+Configuration comes only from environment variables:
 
 | Variable | Default | Meaning |
 |---|---:|---|
 | `PORT` | `8080` | HTTP listen port |
-| `OSV_BASE_URL` | OSV API URL | Base URL for OSV API requests |
-| `UPSTREAM_TIMEOUT` | TBD | Timeout for one OSV request |
-| `CACHE_TTL` | TBD | Successful-result cache lifetime |
-| `CACHE_MAX_ENTRIES` | TBD | Maximum cached entries |
-| `LOG_LEVEL` | TBD | Logging level |
-| `SHUTDOWN_TIMEOUT` | TBD | Maximum graceful-shutdown wait |
+| `OSV_BASE_URL` | `https://api.osv.dev` | Base URL for OSV API requests |
+| `UPSTREAM_TIMEOUT` | `10s` | Timeout for one OSV request |
+| `CACHE_TTL` | `5m` | Successful-result cache lifetime |
+| `CACHE_MAX_ENTRIES` | `1000` | Maximum cached entries |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
+| `SHUTDOWN_TIMEOUT` | `30s` | Maximum graceful-shutdown wait |
 
 ## Design decisions
 
 - **Standard library first:** The project will use the Go standard library unless OSV pagination or concurrency needs make `golang.org/x/sync/singleflight` necessary.
 - **Simple setup in Section 0:** The HTTP service is intentionally absent until Section 5, while the module and executable entry point are established.
+- **Structured status mapping:** Internal details and upstream bodies remain private while clients receive stable machine codes.
 
 ## Go concepts used
 
