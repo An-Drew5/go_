@@ -31,4 +31,5 @@ type Response struct {
 // Result is the successful data returned by an OSV Source.
 type Result struct {
 	Vulnerabilities []Vulnerability
+	Cached          bool
 }

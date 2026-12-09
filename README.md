@@ -10,7 +10,7 @@
 - [x] Section 1: Types and validation
 - [x] Section 2: OSV client
 - [x] Section 3: Failure handling
-- [ ] Section 4: Cache
+- [x] Section 4: Cache
 - [ ] Section 5: HTTP service
 - [ ] Section 6: Quality and CI
 - [ ] Section 7: Hardening and release (after confirmation)
@@ -105,6 +105,10 @@ JSON struct tags describe the response field names, while `strings.TrimSpace` re
 ### Context and retries
 
 OSV calls pass `context.Context` first so cancellation propagates to HTTP requests. `RetryingSource` retries network timeouts, HTTP 429, and 5xx responses with bounded backoff and an injectable sleep function. See `internal/vuln/retry.go`.
+
+### Cache concurrency
+
+The cache uses `sync.RWMutex` for concurrent-safe reads and writes, and `singleflight` collapses identical concurrent lookups into one upstream call. Entries expire with a TTL and use simple FIFO eviction at the configured entry limit. See `internal/cache/cache.go`.
 
 ## Known limitations
 
