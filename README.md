@@ -12,7 +12,7 @@
 - [x] Section 3: Failure handling
 - [x] Section 4: Cache
 - [x] Section 5: HTTP service
-- [ ] Section 6: Quality and CI
+- [x] Section 6: Quality and CI
 - [ ] Section 7: Hardening and release (after confirmation)
 
 ## Quick start
@@ -127,9 +127,20 @@ OSV calls pass `context.Context` first so cancellation propagates to HTTP reques
 
 The cache uses `sync.RWMutex` for concurrent-safe reads and writes, and `singleflight` collapses identical concurrent lookups into one upstream call. Entries expire with a TTL and use simple FIFO eviction at the configured entry limit. See `internal/cache/cache.go`.
 
+### HTTP middleware and shutdown
+
+The HTTP package composes routing with request-ID, logging, method, and panic-recovery middleware. `signal.NotifyContext` is used so the server can stop accepting work and wait within a configured shutdown deadline. See `internal/server/server.go` and `cmd/pkgvuln/main.go`.
+
+### Continuous integration
+
+GitHub Actions runs formatting, vet, build, race-enabled coverage tests, and golangci-lint. Dependabot checks Go modules and GitHub Actions weekly.
+
 ## Known limitations
 
-The HTTP service, validation, OSV integration, cache, and release tooling are not complete yet.
+- No authentication or persistent database.
+- The cache is process-local and is lost on restart.
+- OSV severity is derived from the first confirmed OSV severity entry.
+- Container and release hardening are deferred until Section 7.
 
 ## Ideas for improvement
 
