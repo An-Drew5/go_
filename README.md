@@ -7,7 +7,7 @@
 ## Status
 
 - [x] Section 0: Project setup
-- [ ] Section 1: Types and validation
+- [x] Section 1: Types and validation
 - [ ] Section 2: OSV client
 - [ ] Section 3: Failure handling
 - [ ] Section 4: Cache
@@ -91,6 +91,14 @@ Every Go package in this project will have a package comment in a source file. T
 ### Exported identifiers
 
 Exported Go identifiers begin with a capital letter and are documented with a comment that starts with the identifier's name.
+
+### Errors as values and sentinels
+
+Validation failures are ordinary Go values of type `*ValidationError`. They also expose sentinel errors through `Unwrap`, so callers can use `errors.Is` and `errors.As`. See `internal/vuln/errors.go`.
+
+### Struct tags and trimming
+
+JSON struct tags describe the response field names, while `strings.TrimSpace` removes surrounding whitespace before validation. See `internal/vuln/types.go` and `internal/vuln/validate.go`.
 
 ## Known limitations
 
