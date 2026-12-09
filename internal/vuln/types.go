@@ -27,3 +27,8 @@ type Response struct {
 	Cached             bool            `json:"cached"`
 	QueriedAt          time.Time       `json:"queried_at"`
 }
+
+// Result is the successful data returned by an OSV Source.
+type Result struct {
+	Vulnerabilities []Vulnerability
+}

@@ -8,7 +8,7 @@
 
 - [x] Section 0: Project setup
 - [x] Section 1: Types and validation
-- [ ] Section 2: OSV client
+- [x] Section 2: OSV client
 - [ ] Section 3: Failure handling
 - [ ] Section 4: Cache
 - [ ] Section 5: HTTP service
@@ -62,6 +62,8 @@ internal/server -> internal/vuln -> OSV.dev
                     v
                 internal/cache
 ```
+
+Section 2 has added the `internal/vuln.Source` interface and an OSV implementation. OSV responses are mapped to the service's own vulnerability shape, empty `vulns` lists stay successful, and paginated responses are followed until no `next_page_token` remains.
 
 ## Configuration
 
