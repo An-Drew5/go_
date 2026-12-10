@@ -136,7 +136,9 @@ func (source *OSVSource) Query(ctx context.Context, request Request) (Result, er
 
 		if response.StatusCode != http.StatusOK {
 			statusCode := response.StatusCode
-			response.Body.Close()
+			if err := response.Body.Close(); err != nil {
+				return Result{}, fmt.Errorf("close OSV error response: %w", err)
+			}
 			switch {
 			case statusCode == http.StatusTooManyRequests:
 				retryAfter := parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
