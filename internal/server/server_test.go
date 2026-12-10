@@ -22,6 +22,38 @@ func (source *fakeSource) Query(context.Context, vuln.Request) (vuln.Result, err
 	return source.result, source.err
 }
 
+type deadlineRecordingSource struct {
+	deadline     time.Time
+	queryStarted time.Time
+	hasDeadline  bool
+}
+
+func (source *deadlineRecordingSource) Query(ctx context.Context, _ vuln.Request) (vuln.Result, error) {
+	source.deadline, source.hasDeadline = ctx.Deadline()
+	source.queryStarted = time.Now()
+	return vuln.Result{Vulnerabilities: []vuln.Vulnerability{}}, nil
+}
+
+func TestLookupAddsOverallRequestDeadline(t *testing.T) {
+	source := &deadlineRecordingSource{}
+	timeout := 100 * time.Millisecond
+	handler := NewHandler(source, slog.New(slog.NewTextHandler(testWriter{}, nil)), timeout)
+	request := httptest.NewRequest(http.MethodGet, "/v1/vulns?ecosystem=npm&name=lodash&version=1", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	if !source.hasDeadline {
+		t.Fatal("lookup context has no overall deadline")
+	}
+	remaining := source.deadline.Sub(source.queryStarted)
+	if remaining <= 0 || remaining > timeout {
+		t.Fatalf("remaining request deadline = %v, want (0, %v]", remaining, timeout)
+	}
+}
+
 func TestLookupStatusMapping(t *testing.T) {
 	t.Parallel()
 
@@ -48,7 +80,7 @@ func TestLookupStatusMapping(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			handler := NewHandler(tt.source, slog.New(slog.NewTextHandler(testWriter{}, nil)))
+			handler := NewHandler(tt.source, slog.New(slog.NewTextHandler(testWriter{}, nil)), defaultRequestTimeout)
 			request := httptest.NewRequest(http.MethodGet, "/v1/vulns"+tt.query, nil)
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
@@ -94,7 +126,7 @@ func (testWriter) Write(p []byte) (int, error) { return len(p), nil }
 func TestMethodNotAllowedAndHealthReady(t *testing.T) {
 	t.Parallel()
 
-	handler := NewHandler(&fakeSource{}, slog.New(slog.NewTextHandler(testWriter{}, nil)))
+	handler := NewHandler(&fakeSource{}, slog.New(slog.NewTextHandler(testWriter{}, nil)), defaultRequestTimeout)
 
 	for _, path := range []string{"/v1/vulns", "/healthz", "/readyz"} {
 		request := httptest.NewRequest(http.MethodPost, path, nil)
@@ -131,6 +163,7 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	t.Setenv("PORT", "")
 	t.Setenv("OSV_BASE_URL", "")
 	t.Setenv("UPSTREAM_TIMEOUT", "")
+	t.Setenv("REQUEST_TIMEOUT", "")
 	t.Setenv("CACHE_TTL", "")
 	t.Setenv("CACHE_MAX_ENTRIES", "")
 	t.Setenv("LOG_LEVEL", "")
@@ -146,7 +179,15 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	if config.UpstreamTimeout != 10*time.Second {
 		t.Fatalf("upstream timeout = %v", config.UpstreamTimeout)
 	}
+	if config.RequestTimeout != defaultRequestTimeout {
+		t.Fatalf("request timeout = %v, want %v", config.RequestTimeout, defaultRequestTimeout)
+	}
 
+	t.Setenv("REQUEST_TIMEOUT", "not-a-duration")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("LoadConfig() error = nil, want invalid REQUEST_TIMEOUT error")
+	}
+	t.Setenv("REQUEST_TIMEOUT", "")
 	t.Setenv("PORT", "not-a-port")
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("LoadConfig() error = nil, want invalid PORT error")

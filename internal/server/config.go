@@ -7,11 +7,14 @@ import (
 	"time"
 )
 
+const defaultRequestTimeout = 30 * time.Second
+
 // Config contains validated environment configuration.
 type Config struct {
 	Port            int
 	OSVBaseURL      string
 	UpstreamTimeout time.Duration
+	RequestTimeout  time.Duration
 	CacheTTL        time.Duration
 	CacheMaxEntries int
 	LogLevel        string
@@ -24,6 +27,7 @@ func LoadConfig() (Config, error) {
 		Port:            8080,
 		OSVBaseURL:      "https://api.osv.dev",
 		UpstreamTimeout: 10 * time.Second,
+		RequestTimeout:  defaultRequestTimeout,
 		CacheTTL:        5 * time.Minute,
 		CacheMaxEntries: 1000,
 		LogLevel:        "info",
@@ -37,6 +41,9 @@ func LoadConfig() (Config, error) {
 		config.OSVBaseURL = value
 	}
 	if err := readDuration("UPSTREAM_TIMEOUT", &config.UpstreamTimeout, time.Second, time.Hour); err != nil {
+		return Config{}, err
+	}
+	if err := readDuration("REQUEST_TIMEOUT", &config.RequestTimeout, time.Second, time.Hour); err != nil {
 		return Config{}, err
 	}
 	if err := readDuration("CACHE_TTL", &config.CacheTTL, time.Second, 24*time.Hour); err != nil {

@@ -17,15 +17,19 @@ import (
 
 // Handler serves pkgvuln endpoints and exposes shutdown state for readiness.
 type Handler struct {
-	source       vuln.Source
-	logger       *slog.Logger
-	shuttingDown atomic.Bool
-	clock        func() time.Time
+	source         vuln.Source
+	logger         *slog.Logger
+	requestTimeout time.Duration
+	shuttingDown   atomic.Bool
+	clock          func() time.Time
 }
 
 // NewHandler creates an HTTP handler around a vulnerability source.
-func NewHandler(source vuln.Source, logger *slog.Logger) *Handler {
-	return &Handler{source: source, logger: logger, clock: time.Now}
+func NewHandler(source vuln.Source, logger *slog.Logger, requestTimeout time.Duration) *Handler {
+	if requestTimeout <= 0 {
+		requestTimeout = defaultRequestTimeout
+	}
+	return &Handler{source: source, logger: logger, requestTimeout: requestTimeout, clock: time.Now}
 }
 
 // BeginShutdown marks the service unready.
@@ -74,7 +78,10 @@ func (handler *Handler) lookup(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
-	result, err := handler.source.Query(request.Context(), validated)
+	// A single request deadline bounds the complete retry and pagination sequence.
+	ctx, cancel := context.WithTimeout(request.Context(), handler.requestTimeout)
+	defer cancel()
+	result, err := handler.source.Query(ctx, validated)
 	if err != nil {
 		handler.mapUpstreamError(writer, err)
 		return

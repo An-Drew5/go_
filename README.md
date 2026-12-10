@@ -90,6 +90,7 @@ Configuration comes only from environment variables:
 | `PORT` | `8080` | HTTP listen port |
 | `OSV_BASE_URL` | `https://api.osv.dev` | Base URL for OSV API requests |
 | `UPSTREAM_TIMEOUT` | `10s` | Timeout for one OSV request |
+| `REQUEST_TIMEOUT` | `30s` | Overall deadline for one vulnerability lookup, including retries and pagination |
 | `CACHE_TTL` | `5m` | Successful-result cache lifetime |
 | `CACHE_MAX_ENTRIES` | `1000` | Maximum cached entries |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
@@ -101,6 +102,7 @@ Configuration comes only from environment variables:
 - **Simple setup in Section 0:** The HTTP service is intentionally absent until Section 5, while the module and executable entry point are established.
 - **Structured status mapping:** Internal details and upstream bodies remain private while clients receive stable machine codes.
 - **Long `Retry-After` values:** If OSV's requested wait exceeds the configured retry maximum, the service returns the rate-limit error immediately with the original retry hint instead of retrying early.
+- **Overall lookup deadline:** `REQUEST_TIMEOUT` bounds the complete handler lookup, while `UPSTREAM_TIMEOUT` continues to bound each individual OSV HTTP request.
 
 ## Go concepts used
 
