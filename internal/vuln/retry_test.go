@@ -118,6 +118,33 @@ func TestRetryingSourceReturnsExcessiveRetryAfter(t *testing.T) {
 	}
 }
 
+func TestRetryingSourceLargeMaxAttemptsKeepsBackoffBounded(t *testing.T) {
+	t.Parallel()
+
+	failures := make([]error, 70)
+	for i := range failures {
+		failures[i] = &TimeoutError{Err: context.DeadlineExceeded}
+	}
+	fake := &fakeSource{results: append(failures, nil)}
+	delays := make([]time.Duration, 0, len(failures))
+	retrying := NewRetryingSource(fake, 1000, time.Millisecond, 2*time.Second, func(_ context.Context, delay time.Duration) error {
+		delays = append(delays, delay)
+		return nil
+	})
+
+	if _, err := retrying.Query(context.Background(), Request{}); err != nil {
+		t.Fatalf("Query() unexpected error: %v", err)
+	}
+	if len(delays) != len(failures) {
+		t.Fatalf("sleep calls = %d, want %d", len(delays), len(failures))
+	}
+	for i, delay := range delays {
+		if delay <= 0 || delay > 2*time.Second {
+			t.Fatalf("delay %d = %v, want a positive delay no greater than 2s", i, delay)
+		}
+	}
+}
+
 func TestRetryingSourceCancelledContext(t *testing.T) {
 	t.Parallel()
 
