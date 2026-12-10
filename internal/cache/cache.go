@@ -71,7 +71,7 @@ func (source *Source) Query(ctx context.Context, request vuln.Request) (vuln.Res
 	key := requestKey(request)
 	if result, ok := source.get(key); ok {
 		result.Cached = true
-		return cloneResult(result), nil
+		return result, nil
 	}
 
 	resultChannel := source.group.DoChan(key, func() (interface{}, error) {
@@ -91,7 +91,7 @@ func (source *Source) Query(ctx context.Context, request vuln.Request) (vuln.Res
 		}
 		result.Cached = false
 		source.set(key, result)
-		return cloneResult(result), nil
+		return result, nil
 	})
 	select {
 	case <-ctx.Done():
@@ -108,6 +108,7 @@ func (source *Source) Query(ctx context.Context, request vuln.Request) (vuln.Res
 	}
 }
 
+// requestKey normalizes a package request into its cache key.
 func requestKey(request vuln.Request) string {
 	name := request.Name
 	ecosystem := strings.TrimSpace(request.Ecosystem)
@@ -137,9 +138,10 @@ func (source *Source) get(key string) (vuln.Result, bool) {
 		source.mu.Unlock()
 		return vuln.Result{}, false
 	}
-	return cloneResult(cached.result), true
+	return cached.result, true
 }
 
+// set stores a cache-owned copy so callers cannot mutate the stored result.
 func (source *Source) set(key string, result vuln.Result) {
 	source.mu.Lock()
 	defer source.mu.Unlock()
@@ -170,6 +172,7 @@ func (source *Source) removeOrder(key string) {
 	}
 }
 
+// cloneResult copies the result and all mutable slices in its vulnerabilities.
 func cloneResult(result vuln.Result) vuln.Result {
 	cloned := result
 	cloned.Vulnerabilities = append([]vuln.Vulnerability(nil), result.Vulnerabilities...)

@@ -207,6 +207,44 @@ func TestCacheDoesNotStoreErrors(t *testing.T) {
 	}
 }
 
+func TestCacheReturnedResultDoesNotMutateCachedCopy(t *testing.T) {
+	t.Parallel()
+
+	original := vuln.Result{Vulnerabilities: []vuln.Vulnerability{{
+		ID:       "ONE",
+		Aliases:  []string{"CVE-1"},
+		FixedIn:  []string{"2.0.0"},
+		Summary:  "summary",
+		Severity: "high",
+	}}}
+	next := &fakeSource{result: original}
+	source := NewSource(next, time.Hour, 10, 0, nil)
+	request := vuln.Request{Ecosystem: "npm", Name: "lodash", Version: "1"}
+
+	first, err := source.Query(context.Background(), request)
+	if err != nil {
+		t.Fatalf("first Query() error = %v", err)
+	}
+	first.Vulnerabilities[0].ID = "CHANGED"
+	first.Vulnerabilities[0].Aliases[0] = "CVE-CHANGED"
+	first.Vulnerabilities[0].FixedIn[0] = "9.9.9"
+
+	second, err := source.Query(context.Background(), request)
+	if err != nil {
+		t.Fatalf("second Query() error = %v", err)
+	}
+	got := second.Vulnerabilities[0]
+	if got.ID != "ONE" || got.Aliases[0] != "CVE-1" || got.FixedIn[0] != "2.0.0" {
+		t.Fatalf("cached vulnerability was mutated: %#v", got)
+	}
+	if !second.Cached {
+		t.Fatal("second result was not marked as cached")
+	}
+	if next.callCount() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", next.callCount())
+	}
+}
+
 func TestCacheConcurrentRequestsUseOneUpstreamCall(t *testing.T) {
 	t.Parallel()
 
