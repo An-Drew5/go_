@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -50,7 +51,12 @@ func (handler *Handler) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", handler.ready)
 
 	// Middleware wrappers execute from the outside inward.
-	return panicRecovery(handler.requestID(handler.logRequests(methodGuard(mux, handler.writeError)), handler.logger), handler.logger)
+	return handler.requestID(
+		handler.logRequests(
+			panicRecovery(methodGuard(mux, handler.writeError), handler.logger),
+		),
+		handler.logger,
+	)
 }
 
 func methodGuard(next http.Handler, writeError func(http.ResponseWriter, int, string, string, int)) http.Handler {
@@ -205,9 +211,17 @@ func panicRecovery(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				if logger != nil {
-					logger.Error("panic recovered", "request_id", request.Context().Value(requestIDContextKey{}))
+				if recovered == http.ErrAbortHandler {
+					panic(recovered)
 				}
+				if logger != nil {
+					logger.Error("panic recovered",
+						"request_id", request.Context().Value(requestIDContextKey{}),
+						"panic", recovered,
+						"stack", string(debug.Stack()),
+					)
+				}
+				// Keep panic details in logs only; clients receive a generic error.
 				writer.Header().Set("Content-Type", "application/json")
 				writer.WriteHeader(http.StatusInternalServerError)
 				_, _ = writer.Write([]byte(`{"error":{"code":"INTERNAL_ERROR","message":"An unexpected error occurred"}}`))

@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,6 +159,45 @@ func TestMethodNotAllowedAndHealthReady(t *testing.T) {
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("ready after shutdown status = %d, want 503", recorder.Code)
 	}
+}
+
+func TestPanicRecoveryLogsPanicAndStackWithoutExposingClient(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	panickingHandler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("private panic detail")
+	})
+	handler := NewHandler(nil, logger, defaultRequestTimeout).requestID(panicRecovery(panickingHandler, logger), logger)
+	request := httptest.NewRequest(http.MethodGet, "/panic", nil)
+	request.Header.Set("X-Request-ID", "panic-test")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+	if strings.Contains(recorder.Body.String(), "private panic detail") {
+		t.Fatal("panic details were exposed to the client")
+	}
+	for _, want := range []string{"panic-test", "private panic detail", "stack", "goroutine"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("panic log %q does not contain %q", logs.String(), want)
+		}
+	}
+}
+
+func TestPanicRecoveryRethrowsAbortHandler(t *testing.T) {
+	handler := panicRecovery(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}), nil)
+
+	defer func() {
+		if recovered := recover(); recovered != http.ErrAbortHandler {
+			t.Fatalf("panic = %v, want http.ErrAbortHandler", recovered)
+		}
+	}()
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }
 
 func TestConfigDefaultsAndValidation(t *testing.T) {
