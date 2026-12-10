@@ -80,7 +80,7 @@ func TestRetryingSourceAlwaysFails(t *testing.T) {
 func TestRetryingSourceHonorsRetryAfter(t *testing.T) {
 	t.Parallel()
 
-	fake := &fakeSource{results: []error{&RateLimitError{RetryAfterSeconds: 5}, nil}}
+	fake := &fakeSource{results: []error{&RateLimitError{RetryAfterSeconds: 2}, nil}}
 	var delay time.Duration
 	retrying := NewRetryingSource(fake, 2, time.Millisecond, 2*time.Second, func(_ context.Context, got time.Duration) error {
 		delay = got
@@ -92,7 +92,29 @@ func TestRetryingSourceHonorsRetryAfter(t *testing.T) {
 		t.Fatalf("Query() unexpected error: %v", err)
 	}
 	if delay != 2*time.Second {
-		t.Fatalf("retry delay = %v, want 2s cap", delay)
+		t.Fatalf("retry delay = %v, want 2s", delay)
+	}
+}
+
+func TestRetryingSourceReturnsExcessiveRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeSource{results: []error{&RateLimitError{RetryAfterSeconds: 5}, nil}}
+	retrying := NewRetryingSource(fake, 2, time.Millisecond, 2*time.Second, func(context.Context, time.Duration) error {
+		t.Fatal("sleep must not be called when Retry-After exceeds the maximum")
+		return nil
+	})
+
+	_, err := retrying.Query(context.Background(), Request{})
+	var rateLimitErr *RateLimitError
+	if !errors.As(err, &rateLimitErr) {
+		t.Fatalf("Query() error = %T, want *RateLimitError", err)
+	}
+	if rateLimitErr.RetryAfterSeconds != 5 {
+		t.Fatalf("RetryAfterSeconds = %d, want 5", rateLimitErr.RetryAfterSeconds)
+	}
+	if fake.calls != 1 {
+		t.Fatalf("calls = %d, want 1", fake.calls)
 	}
 }
 

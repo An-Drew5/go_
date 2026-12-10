@@ -116,6 +116,7 @@ func (source *OSVSource) Query(ctx context.Context, request Request) (Result, er
 		}
 
 		endpoint := source.baseURL + "/v1/query"
+		// OSV's query endpoint is read-only, so retrying its POST does not repeat a mutation.
 		httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			return Result{}, fmt.Errorf("create OSV request: %w", err)

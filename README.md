@@ -100,6 +100,7 @@ Configuration comes only from environment variables:
 - **Standard library first:** The project will use the Go standard library unless OSV pagination or concurrency needs make `golang.org/x/sync/singleflight` necessary.
 - **Simple setup in Section 0:** The HTTP service is intentionally absent until Section 5, while the module and executable entry point are established.
 - **Structured status mapping:** Internal details and upstream bodies remain private while clients receive stable machine codes.
+- **Long `Retry-After` values:** If OSV's requested wait exceeds the configured retry maximum, the service returns the rate-limit error immediately with the original retry hint instead of retrying early.
 
 ## Go concepts used
 

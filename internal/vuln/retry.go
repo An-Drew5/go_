@@ -63,6 +63,13 @@ func (source *RetryingSource) Query(ctx context.Context, request Request) (Resul
 			return Result{}, err
 		}
 
+		var rateLimitErr *RateLimitError
+		if errors.As(err, &rateLimitErr) && rateLimitErr.RetryAfterSeconds > 0 &&
+			int64(rateLimitErr.RetryAfterSeconds) > int64(source.maxRetryAfter/time.Second) {
+			// Returning the original hint avoids retrying earlier than OSV permits.
+			return Result{}, err
+		}
+
 		delay, retryable := retryDelay(err, source.initialDelay, attempt)
 		if !retryable {
 			return Result{}, err
@@ -81,6 +88,7 @@ func (source *RetryingSource) Query(ctx context.Context, request Request) (Resul
 	return Result{}, errors.New("retry attempts exhausted")
 }
 
+// retryDelay classifies retryable errors and calculates a backoff delay.
 func retryDelay(err error, initialDelay time.Duration, attempt int) (time.Duration, bool) {
 	var timeoutErr *TimeoutError
 	if errors.As(err, &timeoutErr) {
@@ -102,12 +110,14 @@ func retryDelay(err error, initialDelay time.Duration, attempt int) (time.Durati
 	return 0, false
 }
 
+// addJitter varies a delay to reduce synchronized retry bursts.
 func addJitter(delay time.Duration) time.Duration {
 	// Add 25 percent jitter on each side to avoid synchronized retry bursts.
 	jitterFactor := 0.75 + rand.Float64()*0.5
 	return time.Duration(float64(delay) * jitterFactor)
 }
 
+// sleepWithContext waits for a delay unless ctx is cancelled first.
 func sleepWithContext(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
