@@ -84,7 +84,12 @@ func (handler *Handler) lookup(writer http.ResponseWriter, request *http.Request
 	}
 	validated, err := vuln.ValidateRequest(requestValue)
 	if err != nil {
-		handler.writeError(writer, http.StatusBadRequest, "INVALID_INPUT", "ecosystem, name, and version must be valid", 0)
+		message := "ecosystem, name, and version must be valid"
+		var validationErr *vuln.ValidationError
+		if errors.As(err, &validationErr) && validationErr.Field != "" {
+			message = validationErr.Error()
+		}
+		handler.writeError(writer, http.StatusBadRequest, "INVALID_INPUT", message, 0)
 		return
 	}
 
@@ -141,21 +146,22 @@ func (handler *Handler) mapUpstreamError(writer http.ResponseWriter, err error) 
 }
 
 func (handler *Handler) writeError(writer http.ResponseWriter, status int, code, message string, retryAfter int) {
-	body := map[string]interface{}{
-		"error": map[string]interface{}{
-			"code":    code,
-			"message": message,
-		},
+	errorBody := map[string]any{
+		"code":    code,
+		"message": message,
 	}
 	if retryAfter > 0 {
-		body["error"].(map[string]interface{})["retry_after_seconds"] = retryAfter
+		errorBody["retry_after_seconds"] = retryAfter
 		// Keep the standard header and JSON hint consistent for rate-limited callers.
 		writer.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	}
+	body := map[string]any{
+		"error": errorBody,
 	}
 	handler.writeJSON(writer, status, body)
 }
 
-func (handler *Handler) writeJSON(writer http.ResponseWriter, status int, body interface{}) {
+func (handler *Handler) writeJSON(writer http.ResponseWriter, status int, body any) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)
 	if err := json.NewEncoder(writer).Encode(body); err != nil && handler.logger != nil {

@@ -115,6 +115,10 @@ func TestLookupStatusMapping(t *testing.T) {
 			if response.Error.Code != tt.wantCode {
 				t.Fatalf("error code = %q, want %q", response.Error.Code, tt.wantCode)
 			}
+			if (tt.name == "missing input" && response.Error.Message != "ecosystem: must not be empty") ||
+				(tt.name == "unsupported ecosystem" && response.Error.Message != "ecosystem: unsupported ecosystem") {
+				t.Fatalf("error message = %q, want the invalid field and reason", response.Error.Message)
+			}
 			if tt.name == "rate limited" && (response.Error.RetryAfterSeconds == nil || *response.Error.RetryAfterSeconds != 12) {
 				t.Fatalf("retry_after_seconds missing or incorrect: %v", response.Error.RetryAfterSeconds)
 			}

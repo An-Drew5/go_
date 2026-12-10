@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -73,7 +74,7 @@ func run() error {
 
 	select {
 	case err := <-serverErrors:
-		if err != nil && !errorsIsServerClosed(err) {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("HTTP server failed: %w", err)
 		}
 	case <-shutdownContext.Done():
@@ -94,8 +95,4 @@ func drainBeforeShutdown(apiHandler *server.Handler, stop func(), delay time.Dur
 	// Unregister the first signal so another interrupt uses the process default and exits.
 	stop()
 	wait(delay)
-}
-
-func errorsIsServerClosed(err error) bool {
-	return err == http.ErrServerClosed
 }
