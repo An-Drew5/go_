@@ -113,6 +113,59 @@ func TestCacheExpiry(t *testing.T) {
 	}
 }
 
+func TestCacheExpiryDoesNotDeleteReplacedEntry(t *testing.T) {
+	t.Parallel()
+
+	expiredAt := time.Unix(100, 0)
+	firstCheckStarted := make(chan struct{})
+	continueFirstCheck := make(chan struct{})
+	var clockCalls atomic.Int32
+	clock := func() time.Time {
+		if clockCalls.Add(1) == 1 {
+			close(firstCheckStarted)
+			<-continueFirstCheck
+			return expiredAt.Add(time.Second)
+		}
+		return expiredAt.Add(time.Hour)
+	}
+	source := NewSource(&fakeSource{}, time.Minute, 10, 0, clock)
+	key := "npm\x00lodash\x001"
+	source.mu.Lock()
+	source.entries[key] = entry{
+		result:    vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "OLD"}}},
+		expiresAt: expiredAt,
+	}
+	source.order = append(source.order, key)
+	source.mu.Unlock()
+
+	checked := make(chan struct{})
+	go func() {
+		source.get(key)
+		close(checked)
+	}()
+	select {
+	case <-firstCheckStarted:
+	case <-time.After(time.Second):
+		t.Fatal("expired entry check did not start")
+	}
+
+	source.set(key, vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "FRESH"}}})
+	close(continueFirstCheck)
+	select {
+	case <-checked:
+	case <-time.After(time.Second):
+		t.Fatal("expired entry check did not finish")
+	}
+
+	result, ok := source.get(key)
+	if !ok {
+		t.Fatal("fresh replacement was deleted with the expired entry")
+	}
+	if got := result.Vulnerabilities[0].ID; got != "FRESH" {
+		t.Fatalf("cached vulnerability ID = %q, want FRESH", got)
+	}
+}
+
 func TestCacheFIFOEviction(t *testing.T) {
 	t.Parallel()
 

@@ -118,6 +118,7 @@ func requestKey(request vuln.Request) string {
 	return ecosystem + "\x00" + name + "\x00" + strings.TrimSpace(request.Version)
 }
 
+// get returns a cached result and removes it if it is still expired.
 func (source *Source) get(key string) (vuln.Result, bool) {
 	source.mu.RLock()
 	cached, ok := source.entries[key]
@@ -127,8 +128,12 @@ func (source *Source) get(key string) (vuln.Result, bool) {
 	}
 	if source.clock().After(cached.expiresAt) {
 		source.mu.Lock()
-		delete(source.entries, key)
-		source.removeOrder(key)
+		// A fresh value may replace the expired one while this call waits for the lock.
+		current, exists := source.entries[key]
+		if exists && source.clock().After(current.expiresAt) {
+			delete(source.entries, key)
+			source.removeOrder(key)
+		}
 		source.mu.Unlock()
 		return vuln.Result{}, false
 	}
@@ -155,6 +160,7 @@ func (source *Source) set(key string, result vuln.Result) {
 	}
 }
 
+// removeOrder removes a key from the FIFO order after its cache entry expires.
 func (source *Source) removeOrder(key string) {
 	for i, candidate := range source.order {
 		if candidate == key {
