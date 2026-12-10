@@ -182,7 +182,21 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	if config.RequestTimeout != defaultRequestTimeout {
 		t.Fatalf("request timeout = %v, want %v", config.RequestTimeout, defaultRequestTimeout)
 	}
+	if config.WriteTimeout <= config.RequestTimeout {
+		t.Fatalf("write timeout = %v, must exceed request timeout %v", config.WriteTimeout, config.RequestTimeout)
+	}
+	if config.WriteTimeout != config.RequestTimeout+writeTimeoutGracePeriod {
+		t.Fatalf("write timeout = %v, want request timeout plus %v", config.WriteTimeout, writeTimeoutGracePeriod)
+	}
 
+	t.Setenv("REQUEST_TIMEOUT", "45s")
+	custom, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() with custom request timeout error = %v", err)
+	}
+	if custom.WriteTimeout != 50*time.Second {
+		t.Fatalf("custom write timeout = %v, want 50s", custom.WriteTimeout)
+	}
 	t.Setenv("REQUEST_TIMEOUT", "not-a-duration")
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("LoadConfig() error = nil, want invalid REQUEST_TIMEOUT error")

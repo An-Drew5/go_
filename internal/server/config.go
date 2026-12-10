@@ -8,6 +8,7 @@ import (
 )
 
 const defaultRequestTimeout = 30 * time.Second
+const writeTimeoutGracePeriod = 5 * time.Second
 
 // Config contains validated environment configuration.
 type Config struct {
@@ -15,6 +16,7 @@ type Config struct {
 	OSVBaseURL      string
 	UpstreamTimeout time.Duration
 	RequestTimeout  time.Duration
+	WriteTimeout    time.Duration
 	CacheTTL        time.Duration
 	CacheMaxEntries int
 	LogLevel        string
@@ -63,6 +65,8 @@ func LoadConfig() (Config, error) {
 	if err := readDuration("SHUTDOWN_TIMEOUT", &config.ShutdownTimeout, time.Second, time.Hour); err != nil {
 		return Config{}, err
 	}
+	// Leave time for the response to be encoded and flushed after lookup expires.
+	config.WriteTimeout = config.RequestTimeout + writeTimeoutGracePeriod
 	return config, nil
 }
 

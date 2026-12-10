@@ -58,7 +58,7 @@ func run() error {
 		Handler:           apiHandler,
 		ReadTimeout:       15 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      config.WriteTimeout,
 		IdleTimeout:       60 * time.Second,
 	}
 
