@@ -94,7 +94,10 @@ Configuration comes only from environment variables:
 | `CACHE_TTL` | `5m` | Successful-result cache lifetime |
 | `CACHE_MAX_ENTRIES` | `1000` | Maximum cached entries |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
+| `SHUTDOWN_DELAY` | `5s` | Time to remain unready before graceful shutdown begins |
 | `SHUTDOWN_TIMEOUT` | `30s` | Maximum graceful-shutdown wait |
+
+On the first SIGINT or SIGTERM, the service marks itself unready, unregisters the signal handler, and waits for `SHUTDOWN_DELAY` so traffic can drain. A second signal then uses the process default action and forces exit. After the delay, graceful shutdown waits up to `SHUTDOWN_TIMEOUT` for in-flight requests.
 
 ## Design decisions
 

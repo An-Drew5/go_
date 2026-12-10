@@ -20,6 +20,7 @@ type Config struct {
 	CacheTTL        time.Duration
 	CacheMaxEntries int
 	LogLevel        string
+	ShutdownDelay   time.Duration
 	ShutdownTimeout time.Duration
 }
 
@@ -33,6 +34,7 @@ func LoadConfig() (Config, error) {
 		CacheTTL:        5 * time.Minute,
 		CacheMaxEntries: 1000,
 		LogLevel:        "info",
+		ShutdownDelay:   5 * time.Second,
 		ShutdownTimeout: 30 * time.Second,
 	}
 
@@ -61,6 +63,9 @@ func LoadConfig() (Config, error) {
 		default:
 			return Config{}, fmt.Errorf("LOG_LEVEL must be one of debug, info, warn, error")
 		}
+	}
+	if err := readDuration("SHUTDOWN_DELAY", &config.ShutdownDelay, time.Second, time.Hour); err != nil {
+		return Config{}, err
 	}
 	if err := readDuration("SHUTDOWN_TIMEOUT", &config.ShutdownTimeout, time.Second, time.Hour); err != nil {
 		return Config{}, err

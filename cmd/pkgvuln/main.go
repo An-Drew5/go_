@@ -77,8 +77,8 @@ func run() error {
 			return fmt.Errorf("HTTP server failed: %w", err)
 		}
 	case <-shutdownContext.Done():
-		apiHandler.BeginShutdown()
 		logger.Info("shutdown started")
+		drainBeforeShutdown(apiHandler, stop, config.ShutdownDelay, time.Sleep)
 		ctx, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
 		defer cancel()
 		if err := httpServer.Shutdown(ctx); err != nil {
@@ -86,6 +86,14 @@ func run() error {
 		}
 	}
 	return nil
+}
+
+// drainBeforeShutdown marks the service unready before waiting for traffic to drain.
+func drainBeforeShutdown(apiHandler *server.Handler, stop func(), delay time.Duration, wait func(time.Duration)) {
+	apiHandler.BeginShutdown()
+	// Unregister the first signal so another interrupt uses the process default and exits.
+	stop()
+	wait(delay)
 }
 
 func errorsIsServerClosed(err error) bool {

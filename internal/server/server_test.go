@@ -167,6 +167,7 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	t.Setenv("CACHE_TTL", "")
 	t.Setenv("CACHE_MAX_ENTRIES", "")
 	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("SHUTDOWN_DELAY", "")
 	t.Setenv("SHUTDOWN_TIMEOUT", "")
 
 	config, err := LoadConfig()
@@ -181,6 +182,9 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	}
 	if config.RequestTimeout != defaultRequestTimeout {
 		t.Fatalf("request timeout = %v, want %v", config.RequestTimeout, defaultRequestTimeout)
+	}
+	if config.ShutdownDelay != 5*time.Second {
+		t.Fatalf("shutdown delay = %v, want 5s", config.ShutdownDelay)
 	}
 	if config.WriteTimeout <= config.RequestTimeout {
 		t.Fatalf("write timeout = %v, must exceed request timeout %v", config.WriteTimeout, config.RequestTimeout)
@@ -197,6 +201,11 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	if custom.WriteTimeout != 50*time.Second {
 		t.Fatalf("custom write timeout = %v, want 50s", custom.WriteTimeout)
 	}
+	t.Setenv("SHUTDOWN_DELAY", "not-a-duration")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("LoadConfig() error = nil, want invalid SHUTDOWN_DELAY error")
+	}
+	t.Setenv("SHUTDOWN_DELAY", "")
 	t.Setenv("REQUEST_TIMEOUT", "not-a-duration")
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("LoadConfig() error = nil, want invalid REQUEST_TIMEOUT error")
