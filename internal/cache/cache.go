@@ -12,6 +12,9 @@ import (
 	"github.com/An-Drew5/go_/internal/vuln"
 )
 
+const defaultSharedFetchTimeout = 30 * time.Second
+
+// entry stores one cached result and its expiration time.
 type entry struct {
 	result    vuln.Result
 	expiresAt time.Time
@@ -25,35 +28,40 @@ type Clock func() time.Time
 // RWMutex allows concurrent reads while keeping eviction and TTL writes atomic.
 // singleflight ensures callers for the same key share one upstream execution.
 type Source struct {
-	next       vuln.Source
-	ttl        time.Duration
-	maxEntries int
-	clock      Clock
-	group      singleflight.Group
+	next         vuln.Source
+	ttl          time.Duration
+	maxEntries   int
+	fetchTimeout time.Duration
+	clock        Clock
+	group        singleflight.Group
 
 	mu      sync.RWMutex
 	entries map[string]entry
 	order   []string
 }
 
-// NewSource creates a cache around next. A maxEntries value below one is set to one.
-func NewSource(next vuln.Source, ttl time.Duration, maxEntries int, clock Clock) *Source {
+// NewSource creates a cache around next. Nonpositive limits use safe defaults.
+func NewSource(next vuln.Source, ttl time.Duration, maxEntries int, fetchTimeout time.Duration, clock Clock) *Source {
 	if ttl <= 0 {
 		ttl = time.Minute
 	}
 	if maxEntries < 1 {
 		maxEntries = 1
 	}
+	if fetchTimeout <= 0 {
+		fetchTimeout = defaultSharedFetchTimeout
+	}
 	if clock == nil {
 		clock = time.Now
 	}
 	return &Source{
-		next:       next,
-		ttl:        ttl,
-		maxEntries: maxEntries,
-		clock:      clock,
-		entries:    make(map[string]entry),
-		order:      make([]string, 0, maxEntries),
+		next:         next,
+		ttl:          ttl,
+		maxEntries:   maxEntries,
+		fetchTimeout: fetchTimeout,
+		clock:        clock,
+		entries:      make(map[string]entry),
+		order:        make([]string, 0, maxEntries),
 	}
 }
 
@@ -66,14 +74,18 @@ func (source *Source) Query(ctx context.Context, request vuln.Request) (vuln.Res
 		return cloneResult(result), nil
 	}
 
-	value, err, _ := source.group.Do(key, func() (interface{}, error) {
+	resultChannel := source.group.DoChan(key, func() (interface{}, error) {
+		// A disconnected leader must not cancel work still needed by other callers.
+		sharedContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), source.fetchTimeout)
+		defer cancel()
+
 		// Another caller may have populated the cache while this call waited.
 		if result, ok := source.get(key); ok {
 			result.Cached = true
 			return cloneResult(result), nil
 		}
 
-		result, err := source.next.Query(ctx, request)
+		result, err := source.next.Query(sharedContext, request)
 		if err != nil {
 			return nil, err
 		}
@@ -81,14 +93,19 @@ func (source *Source) Query(ctx context.Context, request vuln.Request) (vuln.Res
 		source.set(key, result)
 		return cloneResult(result), nil
 	})
-	if err != nil {
-		return vuln.Result{}, err
+	select {
+	case <-ctx.Done():
+		return vuln.Result{}, ctx.Err()
+	case sharedResult := <-resultChannel:
+		if sharedResult.Err != nil {
+			return vuln.Result{}, sharedResult.Err
+		}
+		result, ok := sharedResult.Val.(vuln.Result)
+		if !ok {
+			return vuln.Result{}, fmt.Errorf("cache returned unexpected result type")
+		}
+		return cloneResult(result), nil
 	}
-	result, ok := value.(vuln.Result)
-	if !ok {
-		return vuln.Result{}, fmt.Errorf("cache returned unexpected result type")
-	}
-	return cloneResult(result), nil
 }
 
 func requestKey(request vuln.Request) string {

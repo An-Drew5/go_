@@ -50,7 +50,7 @@ func run() error {
 		return fmt.Errorf("create OSV source: %w", err)
 	}
 	retryingSource := vuln.NewRetryingSource(osvSource, 3, 100*time.Millisecond, 30*time.Second, nil)
-	cachedSource := cache.NewSource(retryingSource, config.CacheTTL, config.CacheMaxEntries, nil)
+	cachedSource := cache.NewSource(retryingSource, config.CacheTTL, config.CacheMaxEntries, 30*time.Second, nil)
 	apiHandler := server.NewHandler(cachedSource, logger)
 
 	httpServer := &http.Server{

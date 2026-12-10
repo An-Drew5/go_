@@ -12,19 +12,34 @@ import (
 )
 
 type fakeSource struct {
-	mu     sync.Mutex
-	calls  int
-	result vuln.Result
-	err    error
-	wait   chan struct{}
+	mu       sync.Mutex
+	calls    int
+	result   vuln.Result
+	err      error
+	wait     chan struct{}
+	started  chan struct{}
+	deadline chan time.Time
+	start    sync.Once
 }
 
-func (source *fakeSource) Query(context.Context, vuln.Request) (vuln.Result, error) {
+func (source *fakeSource) Query(ctx context.Context, _ vuln.Request) (vuln.Result, error) {
 	source.mu.Lock()
 	source.calls++
 	source.mu.Unlock()
+	if source.deadline != nil {
+		if deadline, ok := ctx.Deadline(); ok {
+			source.deadline <- deadline
+		}
+	}
+	if source.started != nil {
+		source.start.Do(func() { close(source.started) })
+	}
 	if source.wait != nil {
-		<-source.wait
+		select {
+		case <-source.wait:
+		case <-ctx.Done():
+			return vuln.Result{}, ctx.Err()
+		}
 	}
 	return source.result, source.err
 }
@@ -40,7 +55,7 @@ func TestCacheHitAndMiss(t *testing.T) {
 
 	now := time.Unix(100, 0)
 	next := &fakeSource{result: vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "OSV-1"}}}}
-	source := NewSource(next, time.Minute, 10, func() time.Time { return now })
+	source := NewSource(next, time.Minute, 10, 0, func() time.Time { return now })
 	request := vuln.Request{Ecosystem: "npm", Name: "LODASH", Version: "1"}
 
 	first, err := source.Query(context.Background(), request)
@@ -66,7 +81,7 @@ func TestCacheMiss(t *testing.T) {
 	t.Parallel()
 
 	next := &fakeSource{result: vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "ONE"}}}}
-	source := NewSource(next, time.Minute, 10, nil)
+	source := NewSource(next, time.Minute, 10, 0, nil)
 	_, err := source.Query(context.Background(), vuln.Request{Ecosystem: "Go", Name: "example.com/a", Version: "1"})
 	if err != nil {
 		t.Fatalf("Query() error = %v", err)
@@ -81,7 +96,7 @@ func TestCacheExpiry(t *testing.T) {
 
 	now := time.Unix(100, 0)
 	next := &fakeSource{result: vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "ONE"}}}}
-	source := NewSource(next, time.Minute, 10, func() time.Time { return now })
+	source := NewSource(next, time.Minute, 10, 0, func() time.Time { return now })
 	request := vuln.Request{Ecosystem: "Go", Name: "example.com/a", Version: "1"}
 
 	_, err := source.Query(context.Background(), request)
@@ -102,7 +117,7 @@ func TestCacheFIFOEviction(t *testing.T) {
 	t.Parallel()
 
 	next := &fakeSource{}
-	source := NewSource(next, time.Hour, 2, nil)
+	source := NewSource(next, time.Hour, 2, 0, nil)
 	first := vuln.Request{Ecosystem: "npm", Name: "one", Version: "1"}
 	second := vuln.Request{Ecosystem: "npm", Name: "two", Version: "1"}
 	third := vuln.Request{Ecosystem: "npm", Name: "three", Version: "1"}
@@ -125,7 +140,7 @@ func TestCacheDoesNotStoreErrors(t *testing.T) {
 
 	wantErr := errors.New("upstream failed")
 	next := &fakeSource{err: wantErr}
-	source := NewSource(next, time.Hour, 10, nil)
+	source := NewSource(next, time.Hour, 10, 0, nil)
 	request := vuln.Request{Ecosystem: "npm", Name: "lodash", Version: "1"}
 
 	for i := 0; i < 2; i++ {
@@ -147,7 +162,7 @@ func TestCacheConcurrentRequestsUseOneUpstreamCall(t *testing.T) {
 		wait:   wait,
 		result: vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "ONE"}}},
 	}
-	source := NewSource(next, time.Hour, 10, nil)
+	source := NewSource(next, time.Hour, 10, 0, nil)
 	request := vuln.Request{Ecosystem: "npm", Name: "lodash", Version: "1"}
 
 	var callers atomic.Int32
@@ -176,6 +191,78 @@ func TestCacheConcurrentRequestsUseOneUpstreamCall(t *testing.T) {
 	}
 	if callers.Load() != 20 {
 		t.Fatalf("callers = %d, want 20", callers.Load())
+	}
+	if next.callCount() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", next.callCount())
+	}
+}
+
+func TestCacheCancelledCallerDoesNotCancelSharedFetch(t *testing.T) {
+	t.Parallel()
+
+	wait := make(chan struct{})
+	next := &fakeSource{
+		wait:     wait,
+		started:  make(chan struct{}),
+		deadline: make(chan time.Time, 1),
+		result:   vuln.Result{Vulnerabilities: []vuln.Vulnerability{{ID: "ONE"}}},
+	}
+	source := NewSource(next, time.Hour, 10, 0, nil)
+	request := vuln.Request{Ecosystem: "npm", Name: "lodash", Version: "1"}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstResult := make(chan error, 1)
+	go func() {
+		_, err := source.Query(ctx, request)
+		firstResult <- err
+	}()
+
+	select {
+	case <-next.started:
+	case <-time.After(time.Second):
+		t.Fatal("upstream query did not start")
+	}
+	select {
+	case <-next.deadline:
+	case <-time.After(time.Second):
+		t.Fatal("shared upstream query did not have its own deadline")
+	}
+
+	type queryResponse struct {
+		result vuln.Result
+		err    error
+	}
+	secondResult := make(chan queryResponse, 1)
+	secondStarted := make(chan struct{})
+	go func() {
+		close(secondStarted)
+		result, err := source.Query(context.Background(), request)
+		secondResult <- queryResponse{result: result, err: err}
+	}()
+	<-secondStarted
+	cancel()
+
+	select {
+	case err := <-firstResult:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("first Query() error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled caller did not return promptly")
+	}
+
+	close(wait)
+	select {
+	case response := <-secondResult:
+		if response.err != nil {
+			t.Fatalf("second Query() error = %v, want nil", response.err)
+		}
+		if len(response.result.Vulnerabilities) != 1 || response.result.Vulnerabilities[0].ID != "ONE" {
+			t.Fatalf("second Query() result = %#v, want vulnerability ONE", response.result)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("healthy caller did not receive the shared result")
 	}
 	if next.callCount() != 1 {
 		t.Fatalf("upstream calls = %d, want 1", next.callCount())
