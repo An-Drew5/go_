@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"runtime/debug"
 	"sync/atomic"
 	"time"
 
 	"github.com/An-Drew5/go_/internal/vuln"
 )
+
+var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // Handler serves pkgvuln endpoints and exposes shutdown state for readiness.
 type Handler struct {
@@ -160,7 +163,8 @@ func (handler *Handler) writeJSON(writer http.ResponseWriter, status int, body i
 func (handler *Handler) requestID(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requestID := request.Header.Get("X-Request-ID")
-		if requestID == "" {
+		if !requestIDPattern.MatchString(requestID) {
+			// Only echo bounded, log-safe client IDs; replace malformed values.
 			requestID = newRequestID()
 		}
 		writer.Header().Set("X-Request-ID", requestID)

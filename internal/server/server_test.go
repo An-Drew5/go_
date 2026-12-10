@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,44 @@ func TestMethodNotAllowedAndHealthReady(t *testing.T) {
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("ready after shutdown status = %d, want 503", recorder.Code)
+	}
+}
+
+func TestRequestIDValidation(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantInput bool
+	}{
+		{name: "valid", input: "client.request_42-a", wantInput: true},
+		{name: "too long", input: strings.Repeat("a", 65)},
+		{name: "invalid character", input: "bad/request"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := NewHandler(&fakeSource{}, nil, defaultRequestTimeout)
+			request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+			request.Header.Set("X-Request-ID", tt.input)
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			got := recorder.Header().Get("X-Request-ID")
+			matches, err := regexp.MatchString(`^[A-Za-z0-9._-]{1,64}$`, got)
+			if err != nil {
+				t.Fatalf("compile request ID pattern: %v", err)
+			}
+			if !matches {
+				t.Fatalf("X-Request-ID = %q, does not match allowed pattern", got)
+			}
+			if tt.wantInput && got != tt.input {
+				t.Fatalf("X-Request-ID = %q, want %q", got, tt.input)
+			}
+			if !tt.wantInput && got == tt.input {
+				t.Fatalf("invalid client X-Request-ID %q was accepted", got)
+			}
+		})
 	}
 }
 
