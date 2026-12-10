@@ -118,6 +118,9 @@ func TestLookupStatusMapping(t *testing.T) {
 			if tt.name == "rate limited" && (response.Error.RetryAfterSeconds == nil || *response.Error.RetryAfterSeconds != 12) {
 				t.Fatalf("retry_after_seconds missing or incorrect: %v", response.Error.RetryAfterSeconds)
 			}
+			if tt.name == "rate limited" && recorder.Header().Get("Retry-After") != "12" {
+				t.Fatalf("Retry-After header = %q, want 12", recorder.Header().Get("Retry-After"))
+			}
 		})
 	}
 }

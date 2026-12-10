@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -148,6 +149,8 @@ func (handler *Handler) writeError(writer http.ResponseWriter, status int, code,
 	}
 	if retryAfter > 0 {
 		body["error"].(map[string]interface{})["retry_after_seconds"] = retryAfter
+		// Keep the standard header and JSON hint consistent for rate-limited callers.
+		writer.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 	}
 	handler.writeJSON(writer, status, body)
 }
