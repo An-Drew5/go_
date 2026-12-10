@@ -101,11 +101,12 @@ On the first SIGINT or SIGTERM, the service marks itself unready, unregisters th
 
 ## Design decisions
 
-- **Standard library first:** The project will use the Go standard library unless OSV pagination or concurrency needs make `golang.org/x/sync/singleflight` necessary.
-- **Simple setup in Section 0:** The HTTP service is intentionally absent until Section 5, while the module and executable entry point are established.
-- **Structured status mapping:** Internal details and upstream bodies remain private while clients receive stable machine codes.
+- **Standard library with one concurrency dependency:** The service uses the standard library for HTTP, JSON, logging, and synchronization; `golang.org/x/sync/singleflight` coalesces identical cache misses.
+- **Single upstream:** OSV.dev is the only vulnerability data source. `OSV_BASE_URL` allows pointing the client at a compatible endpoint.
+- **Bounded lookup and response time:** `REQUEST_TIMEOUT` caps the full lookup, `UPSTREAM_TIMEOUT` caps each OSV HTTP request, and the HTTP write timeout adds a five-second response margin.
+- **Structured error responses:** Clients receive stable error codes and safe messages; panic values and stack traces are logged but never sent in responses.
 - **Long `Retry-After` values:** If OSV's requested wait exceeds the configured retry maximum, the service returns the rate-limit error immediately with the original retry hint instead of retrying early.
-- **Overall lookup deadline:** `REQUEST_TIMEOUT` bounds the complete handler lookup, while `UPSTREAM_TIMEOUT` continues to bound each individual OSV HTTP request.
+- **Graceful shutdown drain:** The service marks itself unready, waits `SHUTDOWN_DELAY` for traffic to drain, then waits up to `SHUTDOWN_TIMEOUT` for active requests.
 
 ## Go concepts used
 
@@ -144,7 +145,9 @@ GitHub Actions runs formatting, vet, build, race-enabled coverage tests, and gol
 ## Known limitations
 
 - No authentication or persistent database.
-- The cache is process-local and is lost on restart.
+- The service does not rate-limit its own callers; it only handles rate limits returned by OSV.
+- The in-memory cache is per instance, is not shared across replicas, and is lost on restart.
+- OSV.dev is the single upstream; there is no fallback vulnerability source.
 - OSV severity is derived from the first confirmed OSV severity entry.
 - Container and release hardening are deferred until Section 7.
 
