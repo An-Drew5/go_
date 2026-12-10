@@ -180,6 +180,7 @@ func (source *OSVSource) Query(ctx context.Context, request Request) (Result, er
 	return Result{}, fmt.Errorf("%w: pagination exceeded %d pages", ErrUnexpectedResponse, maxOSVPages)
 }
 
+// parseRetryAfter parses either a delay in seconds or an HTTP date.
 func parseRetryAfter(value string, now time.Time) int {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -197,6 +198,7 @@ func parseRetryAfter(value string, now time.Time) int {
 	return 0
 }
 
+// mapOSVVulnerabilities converts OSV records to the service response shape.
 func mapOSVVulnerabilities(vulnerabilities []osvVulnerability) []Vulnerability {
 	mapped := make([]Vulnerability, 0, len(vulnerabilities))
 	for _, vulnerability := range vulnerabilities {
